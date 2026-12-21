@@ -79,6 +79,77 @@ export const SAMPLE_REQUIREMENTS_TXT = [
 
 const ALLOWED_ECOSYSTEMS = new Set(["npm", "PyPI", "crates.io", "Go"]);
 
+const KNOWN_SPDX_IDS = new Set([
+  "MIT",
+  "ISC",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "0BSD",
+  "Unlicense",
+  "CC0-1.0",
+  "Zlib",
+  "MPL-2.0",
+  "LGPL-2.1-only",
+  "LGPL-2.1-or-later",
+  "LGPL-3.0-only",
+  "LGPL-3.0-or-later",
+  "GPL-2.0-only",
+  "GPL-2.0-or-later",
+  "GPL-3.0-only",
+  "GPL-3.0-or-later",
+  "AGPL-3.0-only",
+  "AGPL-3.0-or-later",
+  "EPL-2.0",
+  "Python-2.0"
+]);
+
+function generateUuidV4() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function toCycloneDxSeverity(sev) {
+  const up = String(sev || "").toUpperCase();
+  if (up === "CRITICAL") return "critical";
+  if (up === "HIGH") return "high";
+  if (up === "MODERATE" || up === "MEDIUM") return "medium";
+  if (up === "LOW") return "low";
+  if (up === "NONE" || up === "CLEAN") return "none";
+  return "unknown";
+}
+
+export function buildPackageUrl(pkg) {
+  const eco = normalizeEcosystem(pkg?.ecosystem);
+  const name = String(pkg?.name || "").trim();
+  const ver = cleanVersion(String(pkg?.version || ""));
+  if (eco === "npm") {
+    if (name.startsWith("@") && name.includes("/")) {
+      const [scope, sub] = name.split("/");
+      return `pkg:npm/${encodeURIComponent(scope)}/${encodeURIComponent(sub)}@${encodeURIComponent(ver)}`;
+    }
+    return `pkg:npm/${encodeURIComponent(name)}@${encodeURIComponent(ver)}`;
+  }
+  if (eco === "PyPI") {
+    const norm = name.toLowerCase().replace(/[_.]+/g, "-");
+    return `pkg:pypi/${encodeURIComponent(norm)}@${encodeURIComponent(ver)}`;
+  }
+  if (eco === "crates.io") {
+    return `pkg:cargo/${encodeURIComponent(name)}@${encodeURIComponent(ver)}`;
+  }
+  if (eco === "Go") {
+    const goVer = ver ? `v${ver.replace(/^v/, "")}` : "v0.0.0";
+    return `pkg:golang/${name}@${goVer}`;
+  }
+  return `pkg:generic/${encodeURIComponent(name)}@${encodeURIComponent(ver)}`;
+}
+
 export function normalizeEcosystem(raw) {
   if (!raw || typeof raw !== "string") return "npm";
   const lower = raw.trim().toLowerCase();
@@ -447,6 +518,294 @@ class WorkspaceStore {
       upgrades: [],
       checklist: []
     };
+  }
+
+  /**
+   * Compute live Severity Distribution & Blast-Radius metrics scoped strictly to currently loaded workspace packages.
+   */
+  computeBlastRadiusMetrics() {
+    const totalPackages = this.packages.length;
+    let auditedPackages = 0;
+    let impactedPackages = 0;
+    let cleanPackages = 0;
+    let pendingPackages = 0;
+    let totalAdvisories = 0;
+    let majorUpgrades = 0;
+    let minorPatchUpgrades = 0;
+    let copyleftPackages = 0;
+    const uniqueAdvisoryIds = new Set();
+    const severityCounts = { CRITICAL: 0, HIGH: 0, MODERATE: 0, LOW: 0 };
+
+    for (const pkg of this.packages) {
+      const key = this.pkgKey(pkg);
+      const osv = this.findings.get(key);
+      const reg = this.registryInfo.get(key);
+
+      if (!osv) {
+        pendingPackages += 1;
+      } else {
+        auditedPackages += 1;
+        const vCount = Number(osv.vulnerabilityCount) || 0;
+        totalAdvisories += vCount;
+        if (vCount > 0) {
+          impactedPackages += 1;
+        } else {
+          cleanPackages += 1;
+        }
+        for (const v of osv.vulnerabilities || []) {
+          if (v?.id) uniqueAdvisoryIds.add(v.id);
+          const sev = v.severity === "MEDIUM" ? "MODERATE" : v.severity;
+          if (severityCounts[sev] !== undefined) {
+            severityCounts[sev] += 1;
+          }
+        }
+      }
+
+      if (reg) {
+        if (reg.breakingRisk === "MAJOR") {
+          majorUpgrades += 1;
+        } else if (reg.breakingRisk === "MINOR" || reg.breakingRisk === "PATCH") {
+          minorPatchUpgrades += 1;
+        }
+        if (
+          reg.licenseRisk === "HIGH_COPYLEFT" ||
+          reg.licenseRisk === "STRONG_COPYLEFT" ||
+          reg.licenseRisk === "WEAK_COPYLEFT"
+        ) {
+          copyleftPackages += 1;
+        }
+      }
+    }
+
+    const blastRadiusPct = totalPackages > 0 ? Math.round((impactedPackages / totalPackages) * 100) : 0;
+    const riskScore =
+      auditedPackages === 0
+        ? 0
+        : Math.min(
+            100,
+            severityCounts.CRITICAL * 34 +
+              severityCounts.HIGH * 18 +
+              severityCounts.MODERATE * 9 +
+              severityCounts.LOW * 4 +
+              majorUpgrades * 8 +
+              copyleftPackages * 10
+          );
+
+    let tier = { label: "ZERO KNOWN CVES", pillClass: "pill-clean" };
+    if (totalPackages === 0) {
+      tier = { label: "EMPTY WORKSPACE", pillClass: "pill-idle" };
+    } else if (auditedPackages === 0) {
+      tier = { label: "AWAITING TRIAGE", pillClass: "pill-idle" };
+    } else if (severityCounts.CRITICAL > 0 || riskScore >= 75) {
+      tier = { label: "CRITICAL BLAST RADIUS", pillClass: "pill-critical" };
+    } else if (severityCounts.HIGH > 0 || riskScore >= 40) {
+      tier = { label: "HIGH EXPOSURE", pillClass: "pill-high" };
+    } else if (impactedPackages > 0) {
+      tier = { label: "MODERATE EXPOSURE", pillClass: "pill-moderate" };
+    } else if (pendingPackages > 0) {
+      tier = { label: "PARTIAL SCAN CLEAN", pillClass: "pill-live" };
+    }
+
+    const unitDenom =
+      severityCounts.CRITICAL +
+        severityCounts.HIGH +
+        severityCounts.MODERATE +
+        severityCounts.LOW +
+        cleanPackages +
+        pendingPackages || 1;
+
+    const segments = [
+      { key: "critical", label: "Critical", count: severityCounts.CRITICAL, pct: (severityCounts.CRITICAL / unitDenom) * 100 },
+      { key: "high", label: "High", count: severityCounts.HIGH, pct: (severityCounts.HIGH / unitDenom) * 100 },
+      { key: "moderate", label: "Moderate", count: severityCounts.MODERATE, pct: (severityCounts.MODERATE / unitDenom) * 100 },
+      { key: "low", label: "Low", count: severityCounts.LOW, pct: (severityCounts.LOW / unitDenom) * 100 },
+      { key: "clean", label: "Clean Pkgs", count: cleanPackages, pct: (cleanPackages / unitDenom) * 100 },
+      { key: "pending", label: "Pending", count: pendingPackages, pct: (pendingPackages / unitDenom) * 100 }
+    ];
+
+    return {
+      totalPackages,
+      auditedPackages,
+      impactedPackages,
+      cleanPackages,
+      pendingPackages,
+      totalAdvisories,
+      sbomAdvisoryCount: uniqueAdvisoryIds.size,
+      majorUpgrades,
+      minorPatchUpgrades,
+      copyleftPackages,
+      severityCounts,
+      blastRadiusPct,
+      riskScore,
+      tier,
+      segments
+    };
+  }
+
+  /**
+   * Build a standards-compliant CycloneDX 1.5 SBOM + OSV/VEX JSON object for the active workspace.
+   * Preserves deny-by-default sly_data privacy (never exports internal_repo_codename or owner_team_email).
+   */
+  buildCycloneDxSbom(timestamp = new Date().toISOString()) {
+    const rootRef = `workspace:${this.workspaceId}`;
+    const metrics = this.computeBlastRadiusMetrics();
+    const components = [];
+    const vulnMap = new Map();
+
+    for (const pkg of this.packages) {
+      const purl = buildPackageUrl(pkg);
+      const key = this.pkgKey(pkg);
+      const osv = this.findings.get(key);
+      const reg = this.registryInfo.get(key);
+      const safeTarget = reg?.recommendedVersion || osv?.minFixedVersion || pkg.version;
+
+      const comp = {
+        type: "library",
+        "bom-ref": purl,
+        name: pkg.name,
+        version: pkg.version,
+        purl
+      };
+      if (reg?.description) {
+        comp.description = reg.description;
+      }
+      if (reg?.license && reg.license !== "UNKNOWN") {
+        comp.licenses = [
+          KNOWN_SPDX_IDS.has(reg.license)
+            ? { license: { id: reg.license } }
+            : { license: { name: reg.license } }
+        ];
+      }
+      if (reg?.homepage) {
+        comp.externalReferences = [{ type: "website", url: reg.homepage }];
+      }
+      comp.properties = [
+        { name: "patchpulse:ecosystem", value: pkg.ecosystem },
+        { name: "patchpulse:triageStatus", value: osv ? "audited" : "pending" },
+        { name: "patchpulse:highestSeverity", value: osv ? osv.highestSeverity : "PENDING" },
+        { name: "patchpulse:recommendedSafeVersion", value: String(safeTarget) },
+        { name: "patchpulse:breakingChangeRisk", value: String(reg?.breakingRisk || "UNKNOWN") },
+        { name: "patchpulse:licenseRiskTier", value: String(reg?.licenseRisk || "REVIEW") }
+      ];
+      components.push(comp);
+
+      if (osv && Array.isArray(osv.vulnerabilities)) {
+        for (const v of osv.vulnerabilities) {
+          const targetFix = reg?.recommendedVersion || v.fixedVersions?.[0] || null;
+          if (!vulnMap.has(v.id)) {
+            const vulnEntry = {
+              "bom-ref": `vuln:${v.id}`,
+              id: v.id,
+              source: {
+                name: "OSV",
+                url: v.url || `https://osv.dev/vulnerability/${encodeURIComponent(v.id)}`
+              },
+              references: (v.aliases || []).map((alias) => ({
+                id: alias,
+                source: {
+                  name: alias.startsWith("CVE-") ? "NVD" : "OSV",
+                  url: alias.startsWith("CVE-")
+                    ? `https://nvd.nist.gov/vuln/detail/${encodeURIComponent(alias)}`
+                    : `https://osv.dev/vulnerability/${encodeURIComponent(alias)}`
+                }
+              })),
+              ratings: [
+                {
+                  source: { name: "OSV" },
+                  severity: toCycloneDxSeverity(v.severity),
+                  method: "other"
+                }
+              ],
+              description: v.summary || "Security advisory reported by OSV.dev",
+              recommendation: targetFix
+                ? `Upgrade ${pkg.name} to ${targetFix} (${reg?.breakingRisk || "recommended"} semver impact).`
+                : `Review upstream advisory ${v.id} for mitigation guidance.`,
+              affects: []
+            };
+            if (v.published) {
+              vulnEntry.published = v.published;
+            }
+            vulnMap.set(v.id, vulnEntry);
+          }
+          vulnMap.get(v.id).affects.push({
+            ref: purl,
+            versions: [{ version: pkg.version, status: "affected" }]
+          });
+        }
+      }
+    }
+
+    return {
+      $schema: "http://cyclonedx.org/schema/bom-1.5.schema.json",
+      bomFormat: "CycloneDX",
+      specVersion: "1.5",
+      serialNumber: `urn:uuid:${generateUuidV4()}`,
+      version: 1,
+      metadata: {
+        timestamp,
+        tools: {
+          components: [
+            {
+              type: "application",
+              author: "PatchPulse",
+              name: "patchpulse-open-agentic-triage",
+              version: "0.3.0"
+            }
+          ]
+        },
+        component: {
+          type: "application",
+          "bom-ref": rootRef,
+          name: "patchpulse-workspace-manifest",
+          version: "1.0.0",
+          properties: [
+            { name: "patchpulse:workspaceId", value: this.workspaceId },
+            { name: "patchpulse:totalPackages", value: String(metrics.totalPackages) },
+            { name: "patchpulse:auditedPackages", value: String(metrics.auditedPackages) },
+            { name: "patchpulse:blastRadiusPct", value: `${metrics.blastRadiusPct}%` },
+            { name: "patchpulse:compositeRiskScore", value: String(metrics.riskScore) },
+            { name: "patchpulse:privacyBoundary", value: "sly_data-sealed-local" }
+          ]
+        }
+      },
+      components,
+      dependencies: [
+        {
+          ref: rootRef,
+          dependsOn: components.map((c) => c["bom-ref"])
+        },
+        ...components.map((c) => ({
+          ref: c["bom-ref"],
+          dependsOn: []
+        }))
+      ],
+      vulnerabilities: Array.from(vulnMap.values())
+    };
+  }
+
+  /**
+   * Generate CycloneDX 1.5 SBOM JSON and record a SHA-256 local download receipt.
+   */
+  async exportCycloneDxSbom() {
+    const exportedAt = new Date().toISOString();
+    const sbom = this.buildCycloneDxSbom(exportedAt);
+    const content = JSON.stringify(sbom, null, 2);
+    const sha256 = await sha256Hex(content);
+    const receipt = {
+      id: `sbom-${sha256.slice(0, 12)}`,
+      kind: "CycloneDX 1.5 SBOM",
+      title: `CycloneDX 1.5 SBOM (${sbom.components.length} components, ${sbom.vulnerabilities.length} advisories)`,
+      format: "cyclonedx-json",
+      sha256,
+      exportedAt,
+      bytes: new TextEncoder().encode(content).length,
+      filename: `patchpulse-sbom-cyclonedx-1.5-${sha256.slice(0, 8)}.cdx.json`,
+      componentCount: sbom.components.length,
+      vulnerabilityCount: sbom.vulnerabilities.length
+    };
+    this.exportedReceipts.unshift(receipt);
+    this.notify();
+    return { receipt, content, sbom };
   }
 
   /**

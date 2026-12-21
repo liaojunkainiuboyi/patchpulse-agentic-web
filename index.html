@@ -115,6 +115,7 @@
           </div>
 
           <div class="workspace-summary" id="workspace-summary"></div>
+          <div class="blast-meter-card" id="blast-radius-meter" role="region" aria-label="Live Severity Distribution and Blast-Radius Meter"></div>
           <div class="table-scroll">
             <table class="pkg-table" aria-label="Workspace dependencies and CVE findings">
               <thead>
@@ -168,7 +169,7 @@
                 Live Tool-Call Trace <span id="trace-count" class="count-badge">0</span>
               </button>
               <button type="button" role="tab" aria-selected="false" class="tab-btn" data-tab="report">
-                Remediation Report &amp; Export
+                Remediation Report &amp; SBOM
               </button>
             </div>
             <button type="button" id="clear-trace-btn" class="btn btn-ghost btn-xs">Clear Trace</button>
@@ -184,11 +185,15 @@
             <div class="report-toolbar">
               <div id="report-meta" class="report-meta">No remediation draft saved yet. Run a triage scan to generate one.</div>
               <div class="btn-row">
+                <button type="button" id="download-sbom-btn" class="btn btn-sbom btn-xs" title="One-click download of standards-compliant CycloneDX 1.5 SBOM + OSV/VEX JSON (.cdx.json)">
+                  Download CycloneDX 1.5 SBOM (.json)
+                </button>
                 <button type="button" id="copy-md-btn" class="btn btn-outline btn-xs">Copy Markdown</button>
                 <button type="button" id="export-md-btn" class="btn btn-primary btn-xs">Export Sealed .md</button>
                 <button type="button" id="export-json-btn" class="btn btn-outline btn-xs">Export Sealed .json</button>
               </div>
             </div>
+            <div id="sbom-status-strip" class="sbom-strip" aria-live="polite"></div>
             <pre id="report-preview" class="report-preview">Run a live triage to populate the severity matrix, manifest upgrade diff, and PR checklist.</pre>
             <div id="receipts-list" class="receipts-list"></div>
           </div>

@@ -19,6 +19,23 @@ function escapeHtml(text) {
     .replaceAll('"', "&quot;");
 }
 
+function triggerBrowserDownload(filename, content, mimeType) {
+  if (typeof document === "undefined" || typeof Blob === "undefined") return false;
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+    link.remove();
+  }, 500);
+  return true;
+}
+
 /**
  * Minimal, XSS-safe Markdown renderer supporting headings, tables, fenced code blocks,
  * bullet lists, inline code, and bold/italic spans.
@@ -299,7 +316,12 @@ class PatchPulseApp {
       document.getElementById("trace-list").innerHTML = '<div class="empty-state">Trace cleared.</div>';
     });
 
-    // Report Export buttons (both go through the exact same confirmation dialog!)
+    // One-click CycloneDX 1.5 SBOM JSON download + Sealed Report Export buttons
+    const sbomBtn = document.getElementById("download-sbom-btn");
+    if (sbomBtn) {
+      sbomBtn.addEventListener("click", () => this.downloadCycloneDxSbom(sbomBtn));
+    }
+
     document.getElementById("copy-md-btn").addEventListener("click", async () => {
       const md = workspace.remediationDraft?.markdown || workspace.buildDefaultDraft().markdown;
       try {
@@ -330,6 +352,23 @@ class PatchPulseApp {
         this.renderInspector();
       });
     });
+  }
+
+  async downloadCycloneDxSbom(btn) {
+    const { receipt, content } = await workspace.exportCycloneDxSbom();
+    triggerBrowserDownload(receipt.filename, content, "application/vnd.cyclonedx+json;charset=utf-8");
+    this.addTrace(
+      "t-tool",
+      "CycloneDX 1.5 SBOM Downloaded",
+      `${receipt.filename} (${receipt.componentCount} PURL components, ${receipt.vulnerabilityCount} OSV/VEX advisories) · SHA-256: ${receipt.sha256}`
+    );
+    if (btn) {
+      const originalText = "Download CycloneDX 1.5 SBOM (.json)";
+      btn.textContent = "Downloaded CycloneDX 1.5 ✓";
+      setTimeout(() => {
+        btn.textContent = originalText;
+      }, 2200);
+    }
   }
 
   async manualExport(format) {
@@ -407,13 +446,65 @@ class PatchPulseApp {
 
   renderWorkspace() {
     const state = workspace.readPublicState();
+    const metrics = workspace.computeBlastRadiusMetrics();
     const summaryEl = document.getElementById("workspace-summary");
     summaryEl.innerHTML = `
-      <span class="stat-chip"><strong>${state.packages.length}</strong> Packages</span>
-      <span class="stat-chip"><strong>${state.auditedCount}</strong> Audited</span>
-      <span class="stat-chip"><strong>${state.totalVulnerabilities}</strong> Advisories</span>
-      <span class="stat-chip">Critical: <strong>${state.severityCounts.CRITICAL}</strong> · High: <strong>${state.severityCounts.HIGH}</strong></span>
+      <span class="stat-chip"><strong>${metrics.totalPackages}</strong> Packages</span>
+      <span class="stat-chip"><strong>${metrics.auditedPackages}</strong> Audited</span>
+      <span class="stat-chip"><strong>${metrics.totalAdvisories}</strong> Advisories</span>
+      <span class="stat-chip">Critical: <strong>${metrics.severityCounts.CRITICAL}</strong> · High: <strong>${metrics.severityCounts.HIGH}</strong></span>
     `;
+
+    const meterEl = document.getElementById("blast-radius-meter");
+    if (meterEl) {
+      const activeSegments = metrics.segments
+        .filter((s) => s.count > 0)
+        .map(
+          (s) =>
+            `<div class="blast-seg seg-${s.key}" style="width: ${s.pct.toFixed(2)}%" title="${escapeHtml(s.label)}: ${s.count} (${Math.round(s.pct)}%)"></div>`
+        )
+        .join("");
+
+      const barInner =
+        activeSegments ||
+        '<div class="blast-seg seg-pending" style="width: 100%" title="No packages loaded"></div>';
+
+      const metricsRight =
+        metrics.auditedPackages > 0
+          ? `Blast Radius: <strong>${metrics.blastRadiusPct}%</strong> (${metrics.impactedPackages}/${metrics.totalPackages} pkgs) · Risk Index: <strong>${metrics.riskScore}/100</strong>`
+          : `Blast Radius: <strong>—</strong> (0/${metrics.totalPackages} scanned) · Risk Index: <strong>—</strong>`;
+
+      const footprintText =
+        metrics.auditedPackages === 0
+          ? "Run Live Triage to compute OSV blast radius"
+          : metrics.majorUpgrades > 0 || metrics.minorPatchUpgrades > 0
+            ? `Upgrade Impact: ${metrics.majorUpgrades} MAJOR · ${metrics.minorPatchUpgrades} MINOR/PATCH${metrics.copyleftPackages > 0 ? ` · ${metrics.copyleftPackages} Copyleft` : ""}`
+            : `${metrics.impactedPackages} vulnerable · ${metrics.cleanPackages} clean`;
+
+      meterEl.innerHTML = `
+        <div class="blast-meter-head">
+          <div class="blast-meter-title">
+            <span>Severity Distribution &amp; Blast-Radius</span>
+            <span class="pill ${metrics.tier.pillClass}">${escapeHtml(metrics.tier.label)}</span>
+          </div>
+          <div class="blast-meter-metrics">${metricsRight}</div>
+        </div>
+        <div class="blast-bar-track" role="img" aria-label="Severity distribution bar: ${metrics.severityCounts.CRITICAL} critical, ${metrics.severityCounts.HIGH} high, ${metrics.severityCounts.MODERATE} moderate, ${metrics.severityCounts.LOW} low, ${metrics.cleanPackages} clean, ${metrics.pendingPackages} pending">
+          ${barInner}
+        </div>
+        <div class="blast-legend">
+          <div class="blast-legend-items">
+            <span class="blast-dot-item"><span class="blast-dot dot-critical"></span>Critical <strong>${metrics.severityCounts.CRITICAL}</strong></span>
+            <span class="blast-dot-item"><span class="blast-dot dot-high"></span>High <strong>${metrics.severityCounts.HIGH}</strong></span>
+            <span class="blast-dot-item"><span class="blast-dot dot-moderate"></span>Moderate <strong>${metrics.severityCounts.MODERATE}</strong></span>
+            <span class="blast-dot-item"><span class="blast-dot dot-low"></span>Low <strong>${metrics.severityCounts.LOW}</strong></span>
+            <span class="blast-dot-item"><span class="blast-dot dot-clean"></span>Clean <strong>${metrics.cleanPackages}</strong></span>
+            ${metrics.pendingPackages > 0 ? `<span class="blast-dot-item"><span class="blast-dot dot-pending"></span>Pending <strong>${metrics.pendingPackages}</strong></span>` : ""}
+          </div>
+          <span class="blast-footprint">${escapeHtml(footprintText)}</span>
+        </div>
+      `;
+    }
 
     const tbody = document.getElementById("pkg-table-body");
     if (!state.packages.length) {
@@ -452,7 +543,15 @@ class PatchPulseApp {
         .join("");
     }
 
-    // Update Remediation Report tab
+    // Update Remediation Report & SBOM tab
+    const sbomStrip = document.getElementById("sbom-status-strip");
+    if (sbomStrip) {
+      sbomStrip.innerHTML = `
+        <span><strong>CycloneDX 1.5 SBOM + OSV/VEX Ready</strong> · ${metrics.totalPackages} PURL component${metrics.totalPackages === 1 ? "" : "s"} · ${metrics.sbomAdvisoryCount} OSV/VEX advisor${metrics.sbomAdvisoryCount === 1 ? "y" : "ies"} · SPDX licenses mapped</span>
+        <span>Spec: <code>CycloneDX v1.5 JSON</code></span>
+      `;
+    }
+
     const reportMeta = document.getElementById("report-meta");
     const reportPreview = document.getElementById("report-preview");
     if (workspace.remediationDraft) {
@@ -465,7 +564,7 @@ class PatchPulseApp {
       .map(
         (r) => `
         <div class="receipt-item">
-          <span><strong>Sealed Receipt:</strong> <code>${escapeHtml(r.filename)}</code> (${r.bytes} bytes)</span>
+          <span><strong>${escapeHtml(r.kind || "Sealed Receipt")}:</strong> <code>${escapeHtml(r.filename)}</code> (${r.bytes} bytes)</span>
           <span>SHA-256: <code>${escapeHtml(r.sha256.slice(0, 20))}…</code></span>
         </div>
       `

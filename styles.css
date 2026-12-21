@@ -290,6 +290,18 @@ select:focus {
   background: rgba(148, 163, 184, 0.12);
 }
 
+.btn-sbom {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.22), rgba(16, 185, 129, 0.2));
+  color: #67e8f9;
+  border-color: rgba(6, 182, 212, 0.55);
+}
+
+.btn-sbom:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.35), rgba(16, 185, 129, 0.3));
+  border-color: #22d3ee;
+  color: #ecfeff;
+}
+
 .btn-sm {
   padding: 6px 11px;
   font-size: 0.8rem;
@@ -548,6 +560,129 @@ select:focus {
   border-radius: 6px;
   background: var(--surface-2);
   border: 1px solid var(--border);
+}
+
+/* Live Severity Distribution & Blast-Radius Meter */
+.blast-meter-card {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(20, 31, 54, 0.92), rgba(11, 18, 33, 0.96));
+  border: 1px solid var(--border);
+}
+
+.blast-meter-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 7px;
+}
+
+.blast-meter-title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text);
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.blast-meter-metrics {
+  font-size: 0.73rem;
+  font-family: var(--font-mono);
+  color: var(--muted);
+}
+
+.blast-meter-metrics strong {
+  color: var(--text);
+}
+
+.blast-bar-track {
+  height: 10px;
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+}
+
+.blast-seg {
+  height: 100%;
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.seg-critical {
+  background: linear-gradient(90deg, #dc2626, #ef4444);
+}
+
+.seg-high {
+  background: linear-gradient(90deg, #d97706, #f59e0b);
+}
+
+.seg-moderate {
+  background: linear-gradient(90deg, #ca8a04, #eab308);
+}
+
+.seg-low {
+  background: linear-gradient(90deg, #0891b2, #06b6d4);
+}
+
+.seg-clean {
+  background: linear-gradient(90deg, #059669, #10b981);
+}
+
+.seg-pending {
+  background: repeating-linear-gradient(45deg, #1b273d, #1b273d 6px, #273754 6px, #273754 12px);
+}
+
+.blast-legend {
+  margin-top: 7px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px 10px;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.blast-legend-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 11px;
+}
+
+.blast-dot-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.blast-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.dot-critical { background: var(--crimson); }
+.dot-high { background: var(--amber); }
+.dot-moderate { background: var(--yellow); }
+.dot-low { background: var(--cyan); }
+.dot-clean { background: var(--emerald); }
+.dot-pending { background: #64748b; }
+
+.blast-footprint {
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  color: #a5f3fc;
 }
 
 .table-scroll {
@@ -827,6 +962,25 @@ select:focus {
 .report-meta {
   font-size: 0.78rem;
   color: var(--muted);
+}
+
+.sbom-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 7px;
+  background: rgba(6, 182, 212, 0.09);
+  border: 1px solid rgba(6, 182, 212, 0.28);
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.sbom-strip strong {
+  color: #67e8f9;
 }
 
 .report-preview {
