@@ -79,6 +79,8 @@ export const SAMPLE_REQUIREMENTS_TXT = [
 
 const ALLOWED_ECOSYSTEMS = new Set(["npm", "PyPI", "crates.io", "Go"]);
 
+export const MAX_LOCKFILE_PACKAGES = 25;
+
 const KNOWN_SPDX_IDS = new Set([
   "MIT",
   "ISC",
@@ -165,23 +167,295 @@ export function cleanVersion(raw) {
   return raw.trim().replace(/^[~^>=<v\s]+/, "").split(/\s+/)[0].replace(/[,;]$/, "");
 }
 
+function isObjectRecord(val) {
+  return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+}
+
+function resolveNpmLockNameAndVersion(fallbackName, rawVersion) {
+  const verStr = String(rawVersion || "").trim();
+  if (!verStr) return null;
+  if (verStr.startsWith("npm:")) {
+    const spec = verStr.slice(4).trim();
+    const atIdx = spec.lastIndexOf("@");
+    if (atIdx > 0) {
+      const aliasedName = spec.slice(0, atIdx).trim();
+      const aliasedVer = cleanVersion(spec.slice(atIdx + 1));
+      if (aliasedName && aliasedVer && /^[0-9]/.test(aliasedVer)) {
+        return { name: aliasedName, version: aliasedVer };
+      }
+    }
+    return null;
+  }
+  if (/^(?:file|link|git(?:\+https?|\+ssh)?|https?|github|bitbucket|gitlab|workspace):/i.test(verStr)) {
+    return null;
+  }
+  const cleaned = cleanVersion(verStr);
+  if (!fallbackName || !cleaned || !/^[0-9]/.test(cleaned)) return null;
+  return { name: fallbackName.trim(), version: cleaned };
+}
+
 /**
- * Parse pasted package.json, requirements.txt, Cargo.toml, go.mod, or pkg@version lines.
+ * Parse Pipfile.lock JSON (default + develop + custom Pipenv category groups), capped at top 25 packages.
+ */
+function parsePipfileLockObject(parsed) {
+  if (!isObjectRecord(parsed)) return [];
+  const hasMeta = isObjectRecord(parsed._meta);
+  const looksLikePipfileSection = (sec) =>
+    isObjectRecord(sec) &&
+    Object.values(sec).some((v) => isObjectRecord(v) && (typeof v.version === "string" || Array.isArray(v.hashes)));
+
+  if (!hasMeta && !looksLikePipfileSection(parsed.default) && !looksLikePipfileSection(parsed.develop)) {
+    return [];
+  }
+  if (
+    hasMeta &&
+    !parsed._meta["pipfile-spec"] &&
+    !parsed._meta.requires &&
+    !parsed._meta.sources &&
+    !looksLikePipfileSection(parsed.default) &&
+    !looksLikePipfileSection(parsed.develop)
+  ) {
+    return [];
+  }
+
+  const orderedSections = [];
+  if (isObjectRecord(parsed.default)) orderedSections.push(parsed.default);
+  if (isObjectRecord(parsed.develop)) orderedSections.push(parsed.develop);
+  if (hasMeta) {
+    for (const [secKey, secVal] of Object.entries(parsed)) {
+      if (secKey !== "_meta" && secKey !== "default" && secKey !== "develop" && isObjectRecord(secVal)) {
+        orderedSections.push(secVal);
+      }
+    }
+  }
+
+  const out = [];
+  for (const sec of orderedSections) {
+    for (const [rawName, info] of Object.entries(sec)) {
+      if (!isObjectRecord(info) || typeof info.version !== "string") continue;
+      const cleaned = cleanVersion(info.version);
+      if (rawName && cleaned && /^[0-9]/.test(cleaned)) {
+        out.push({ name: rawName.trim(), version: cleaned, ecosystem: "PyPI" });
+      }
+    }
+  }
+  return dedupePackages(out).slice(0, MAX_LOCKFILE_PACKAGES);
+}
+
+/**
+ * Parse npm package-lock.json / npm-shrinkwrap.json (v1/v2/v3 packages & dependencies maps),
+ * prioritizing direct dependencies before shallow and nested transitive dependencies, capped at top 25.
+ */
+function parseNpmPackageLockObject(parsed) {
+  if (!isObjectRecord(parsed)) return [];
+  const hasPackagesMap =
+    isObjectRecord(parsed.packages) &&
+    Object.entries(parsed.packages).some(
+      ([k, v]) => isObjectRecord(v) && (k === "" || k.includes("node_modules/") || typeof v.version === "string")
+    );
+  const hasDepsLockMap =
+    isObjectRecord(parsed.dependencies) &&
+    Object.values(parsed.dependencies).some(
+      (v) => isObjectRecord(v) && (typeof v.version === "string" || isObjectRecord(v.dependencies))
+    );
+  const isLockfile = typeof parsed.lockfileVersion === "number" || hasPackagesMap || hasDepsLockMap;
+  if (!isLockfile) return [];
+
+  const directNames = new Set();
+  if (isObjectRecord(parsed.packages) && isObjectRecord(parsed.packages[""])) {
+    const rootPkg = parsed.packages[""];
+    for (const sec of [
+      rootPkg.dependencies,
+      rootPkg.devDependencies,
+      rootPkg.peerDependencies,
+      rootPkg.optionalDependencies
+    ]) {
+      if (isObjectRecord(sec)) {
+        for (const depName of Object.keys(sec)) {
+          if (depName.trim()) directNames.add(depName.trim());
+        }
+      }
+    }
+  }
+
+  const directBucket = [];
+  const shallowTransitiveBucket = [];
+  const deepTransitiveBucket = [];
+
+  // 1. npm lockfile v2 / v3 flat "packages" map ("node_modules/pkg", "node_modules/a/node_modules/b")
+  if (isObjectRecord(parsed.packages)) {
+    for (const [pkgPath, meta] of Object.entries(parsed.packages)) {
+      if (pkgPath === "" || !isObjectRecord(meta) || meta.link === true) continue;
+      const normPath = pkgPath.replace(/\\/g, "/").replace(/\/+$/, "");
+      let candidateName = "";
+      let nodeModulesDepth = 0;
+
+      if (normPath.includes("node_modules/")) {
+        nodeModulesDepth = normPath.split("node_modules/").length - 1;
+        const pathPkgName = normPath.slice(normPath.lastIndexOf("node_modules/") + "node_modules/".length);
+        candidateName = typeof meta.name === "string" && meta.name.trim() ? meta.name.trim() : pathPkgName;
+      } else if (!normPath.includes("/") || /^@[^/]+\/[^/]+$/.test(normPath)) {
+        nodeModulesDepth = 1;
+        candidateName = typeof meta.name === "string" && meta.name.trim() ? meta.name.trim() : normPath;
+      } else {
+        // Local monorepo workspace package path (e.g. "packages/web") rather than external npm dependency
+        continue;
+      }
+
+      const resolved = resolveNpmLockNameAndVersion(candidateName, meta.version);
+      if (!resolved) continue;
+
+      const entry = { name: resolved.name, version: resolved.version, ecosystem: "npm" };
+      if (nodeModulesDepth === 1 && directNames.has(resolved.name)) {
+        directBucket.push(entry);
+      } else if (nodeModulesDepth <= 1) {
+        shallowTransitiveBucket.push(entry);
+      } else {
+        deepTransitiveBucket.push(entry);
+      }
+    }
+  }
+
+  // 2. npm lockfile v1 / v2 recursive "dependencies" tree (breadth-first)
+  if (hasDepsLockMap) {
+    const queue = Object.entries(parsed.dependencies).map(([depName, meta]) => ({
+      depName,
+      meta,
+      depth: 0
+    }));
+    while (queue.length > 0) {
+      const { depName, meta, depth } = queue.shift();
+      if (!isObjectRecord(meta)) continue;
+      const resolved = resolveNpmLockNameAndVersion(depName, meta.version);
+      if (resolved) {
+        const entry = { name: resolved.name, version: resolved.version, ecosystem: "npm" };
+        if (depth === 0 && (directNames.size === 0 || directNames.has(resolved.name))) {
+          directBucket.push(entry);
+        } else if (depth === 0) {
+          shallowTransitiveBucket.push(entry);
+        } else {
+          deepTransitiveBucket.push(entry);
+        }
+      }
+      if (isObjectRecord(meta.dependencies)) {
+        for (const [childName, childMeta] of Object.entries(meta.dependencies)) {
+          queue.push({ depName: childName, meta: childMeta, depth: depth + 1 });
+        }
+      }
+    }
+  }
+
+  return dedupePackages([...directBucket, ...shallowTransitiveBucket, ...deepTransitiveBucket]).slice(
+    0,
+    MAX_LOCKFILE_PACKAGES
+  );
+}
+
+/**
+ * Parse poetry.lock (or Cargo.lock) [[package]] blocks, prioritizing main/runtime packages, capped at top 25.
+ */
+function parsePoetryOrTomlPackageLock(trimmed) {
+  if (!/^\[\[package\]\]\s*$/m.test(trimmed)) return [];
+
+  const isCargoLock =
+    /registry\+https:\/\/github\.com\/rust-lang\/crates\.io-index/i.test(trimmed) &&
+    !/\bpython-versions\b|\bcontent-hash\b|\[package\.dependencies\]|@generated by Poetry/i.test(trimmed);
+  const ecosystem = isCargoLock ? "crates.io" : "PyPI";
+
+  const mainPkgs = [];
+  const devPkgs = [];
+  let current = null;
+  let inPackageFields = false;
+
+  const flushCurrent = () => {
+    if (!current || !current.name || !current.version || !/^[0-9]/.test(current.version)) return;
+    const pkg = { name: current.name, version: current.version, ecosystem };
+    if (current.isDev) {
+      devPkgs.push(pkg);
+    } else {
+      mainPkgs.push(pkg);
+    }
+  };
+
+  for (const rawLine of trimmed.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+
+    if (line === "[[package]]") {
+      flushCurrent();
+      current = { name: "", version: "", isDev: false };
+      inPackageFields = true;
+      continue;
+    }
+
+    if (line.startsWith("[")) {
+      // Sub-table such as [package.dependencies], [package.extras], [package.source], or [metadata]
+      inPackageFields = false;
+      continue;
+    }
+
+    if (!inPackageFields || !current) continue;
+
+    const kvMatch = /^([A-Za-z0-9_-]+)\s*=\s*(.+)$/.exec(line);
+    if (!kvMatch) continue;
+    const key = kvMatch[1].toLowerCase();
+    const rawVal = kvMatch[2].trim();
+
+    if (key === "name") {
+      const m = /^["']([^"']+)["']/.exec(rawVal);
+      if (m) current.name = m[1].trim();
+    } else if (key === "version") {
+      const m = /^["']([^"']+)["']/.exec(rawVal);
+      if (m) current.version = cleanVersion(m[1]);
+    } else if (key === "category") {
+      const m = /^["']([^"']+)["']/.exec(rawVal);
+      if (m && m[1].trim().toLowerCase() === "dev") {
+        current.isDev = true;
+      }
+    } else if (key === "groups" && rawVal.startsWith("[")) {
+      const hasMain = /["']main["']/i.test(rawVal);
+      const hasDev = /["'](?:dev|test|docs|lint)["']/i.test(rawVal);
+      if (!hasMain && hasDev) {
+        current.isDev = true;
+      }
+    }
+  }
+  flushCurrent();
+
+  return dedupePackages([...mainPkgs, ...devPkgs]).slice(0, MAX_LOCKFILE_PACKAGES);
+}
+
+/**
+ * Parse pasted package.json, package-lock.json (v1/v2/v3, capped at top 25), Pipfile.lock, poetry.lock,
+ * requirements.txt, Cargo.toml, go.mod, or pkg@version lines.
  */
 export function parseDependencyInput(text, defaultEcosystem = "npm") {
   const trimmed = String(text || "").trim();
   if (!trimmed) return [];
 
-  // 1. Try package.json
+  // 1. Try JSON manifests & lockfiles: Pipfile.lock, package-lock.json (v1/v2/v3), or package.json
   if (trimmed.startsWith("{")) {
     try {
       const parsed = JSON.parse(trimmed);
+
+      const pipfileLockPkgs = parsePipfileLockObject(parsed);
+      if (pipfileLockPkgs.length) return pipfileLockPkgs;
+
+      const npmLockPkgs = parseNpmPackageLockObject(parsed);
+      if (npmLockPkgs.length) return npmLockPkgs;
+
       const out = [];
-      const sections = [parsed.dependencies, parsed.devDependencies, parsed.peerDependencies];
+      const sections = [
+        parsed.dependencies,
+        parsed.devDependencies,
+        parsed.peerDependencies,
+        parsed.optionalDependencies
+      ];
       for (const sec of sections) {
-        if (sec && typeof sec === "object" && !Array.isArray(sec)) {
+        if (isObjectRecord(sec)) {
           for (const [name, ver] of Object.entries(sec)) {
-            const cleaned = cleanVersion(String(ver));
+            if (typeof ver !== "string") continue;
+            const cleaned = cleanVersion(ver);
             if (name && cleaned) {
               out.push({ name: name.trim(), version: cleaned, ecosystem: "npm" });
             }
@@ -190,12 +464,16 @@ export function parseDependencyInput(text, defaultEcosystem = "npm") {
       }
       if (out.length) return dedupePackages(out);
     } catch {
-      // Fall through to line parsing.
+      // Fall through to TOML / line parsing.
     }
   }
 
-  // 2. Try Cargo.toml [dependencies]
-  if (/\[dependencies\]/i.test(trimmed)) {
+  // 2. Try poetry.lock (or Cargo.lock) [[package]] blocks
+  const poetryLockPkgs = parsePoetryOrTomlPackageLock(trimmed);
+  if (poetryLockPkgs.length) return poetryLockPkgs;
+
+  // 3. Try Cargo.toml [dependencies]
+  if (/^\[(?:dev-)?dependencies\]\s*$/im.test(trimmed)) {
     const out = [];
     let inDeps = false;
     for (const rawLine of trimmed.split(/\r?\n/)) {
@@ -219,7 +497,7 @@ export function parseDependencyInput(text, defaultEcosystem = "npm") {
     if (out.length) return dedupePackages(out);
   }
 
-  // 3. Try go.mod
+  // 4. Try go.mod
   if (/^module\s+/m.test(trimmed) || /\brequire\s*\(/m.test(trimmed)) {
     const out = [];
     for (const rawLine of trimmed.split(/\r?\n/)) {
@@ -232,7 +510,7 @@ export function parseDependencyInput(text, defaultEcosystem = "npm") {
     if (out.length) return dedupePackages(out);
   }
 
-  // 4. Line-by-line: requirements.txt (pkg==1.2.3) or pkg@1.2.3 or "npm:pkg@1.2.3"
+  // 5. Line-by-line: requirements.txt (pkg==1.2.3) or pkg@1.2.3 or "npm:pkg@1.2.3"
   const out = [];
   const ecoDefault = normalizeEcosystem(defaultEcosystem);
   for (const rawLine of trimmed.split(/\r?\n/)) {

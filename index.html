@@ -86,7 +86,7 @@
           <div class="card-header">
             <div>
               <h2 id="intake-heading">Dependency Intake &amp; Vulnerable Presets</h2>
-              <p class="card-sub">Click a preset or paste <code>package.json</code>, <code>requirements.txt</code>, <code>Cargo.toml</code>, or <code>pkg@version</code></p>
+              <p class="card-sub">Click a preset or paste <code>package.json</code>, <code>package-lock.json</code>, <code>Pipfile.lock</code>, <code>poetry.lock</code>, <code>requirements.txt</code>, <code>Cargo.toml</code>, or <code>pkg@version</code></p>
             </div>
             <div class="btn-row">
               <button type="button" id="load-sample-pkg-btn" class="btn btn-ghost btn-xs">Sample package.json</button>
@@ -98,7 +98,7 @@
 
           <div class="intake-editor">
             <textarea id="manifest-textarea" rows="4" spellcheck="false" aria-label="Dependency manifest input"
-              placeholder='Paste package.json, requirements.txt, Cargo.toml, go.mod, or lines like:&#10;lodash@4.17.20&#10;axios@0.21.1&#10;PyPI:django@3.2.0'></textarea>
+              placeholder='Paste package.json, package-lock.json (v2/v3 transitive deps, top 25), Pipfile.lock, poetry.lock, requirements.txt, Cargo.toml, go.mod, or lines like:&#10;lodash@4.17.20&#10;axios@0.21.1&#10;PyPI:django@3.2.0'></textarea>
             <div class="intake-bar">
               <div class="intake-left">
                 <label for="default-ecosystem" class="muted-label">Default ecosystem:</label>

@@ -1,4 +1,4 @@
-﻿# PatchPulse — Open Agentic Vulnerability & Dependency Triage Network
+# PatchPulse — Open Agentic Vulnerability & Dependency Triage Network
 
 **PatchPulse** is a 100% browser-native **Open Agentic Website** conforming to the **Worldwide Agentic Web MVP Profile 0.3** specification.
 
@@ -20,13 +20,3 @@ Developers and open-source maintainers face noisy CVE alerts across npm, PyPI, C
 
 ## Local Preview & Deployment
 Because every URL is relative (`./...`), `app/` deploys directly to any static HTTPS host (GitHub Pages root or subpath like `/patchpulse-agentic-web/`, Cloudflare Pages, Netlify, or Vercel) with zero build step.
-
-
-## Architecture
-
-![PatchPulse Open Agentic Web Architecture](./architecture.svg)
-
-## License
-
-MIT License — see [LICENSE](./LICENSE).
-
