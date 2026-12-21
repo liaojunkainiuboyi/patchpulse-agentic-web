@@ -1,0 +1,31 @@
+{
+  "name": "PatchPulse — Vulnerability & Dependency Triage Network",
+  "description": "4-agent browser-native Open Agentic Website that queries live OSV.dev advisories, inspects npm/PyPI safe upgrades and SPDX licenses, and produces SHA-256 attested remediation briefs.",
+  "version": "1.0.0",
+  "protocolVersion": "0.3.0",
+  "url": "./",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "stateTransitionHistory": true
+  },
+  "defaultInputModes": ["text/plain", "application/json"],
+  "defaultOutputModes": ["text/markdown", "application/json"],
+  "skills": [
+    {
+      "id": "osv-cve-inspection",
+      "name": "OSV.dev Live CVE Inspection",
+      "description": "Queries api.osv.dev for real vulnerabilities, CVSS severities, and fixed versions across npm, PyPI, crates.io, and Go."
+    },
+    {
+      "id": "upgrade-path-planning",
+      "name": "Safe Upgrade & License Risk Planning",
+      "description": "Queries npm and PyPI registries to determine minimal safe versions, semver breaking-change risk, and SPDX license classification."
+    },
+    {
+      "id": "remediation-brief-synthesis",
+      "name": "Remediation Brief & Attested Export",
+      "description": "Produces manifest upgrade snippets, severity matrices, PR checklists, and user-confirmed SHA-256 remediation reports."
+    }
+  ]
+}

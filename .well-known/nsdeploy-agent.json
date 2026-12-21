@@ -1,0 +1,7 @@
+{
+  "protocol": "nsdeploy-agent-mcp/v1",
+  "network": "patchpulse_triage",
+  "front_man": "patchpulse_coordinator",
+  "available": false,
+  "reason": "Static browser-native Open Agentic Website; all grounded actions run directly in the visitor's browser."
+}

@@ -1,0 +1,18 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "patchpulse_triage",
+      "front_man": "patchpulse_coordinator",
+      "aliases": [
+        "patchpulse_triage",
+        "patchpulse_coordinator"
+      ],
+      "url": "patchpulse_triage"
+    }
+  ],
+  "imports": [],
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}

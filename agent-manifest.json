@@ -1,0 +1,100 @@
+{
+  "brand": "PatchPulse — Open Agentic Vulnerability & Dependency Triage Network",
+  "version": "1.0.0",
+  "spec_profile": "worldwide-agentic-web/mvp-0.3",
+  "networks": [
+    {
+      "name": "patchpulse_triage",
+      "front_man": "patchpulse_coordinator",
+      "hocon": "./patchpulse_triage.network.json",
+      "description": "4-agent open-source CVE & dependency triage network: queries live OSV.dev vulnerability advisories, inspects npm/PyPI safe upgrade versions and license risks, and synthesizes actionable remediation plans in the browser.",
+      "tags": [
+        "security",
+        "cve-triage",
+        "osv",
+        "supply-chain",
+        "open-agentic-web"
+      ],
+      "sample_queries": [
+        "Audit lodash@4.17.20 on npm for CVEs and recommend the safest patched upgrade.",
+        "Check axios@0.21.1 and minimist@1.2.5 for known vulnerabilities, license risk, and breaking changes.",
+        "Triage django@3.2.0 on PyPI and draft a remediation brief with upgrade steps and PR checklist.",
+        "Review all loaded workspace dependencies and export a SHA-256 attested remediation report."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "No third-party peer agent sites are contacted automatically. Public vulnerability and registry reads contact only api.osv.dev, registry.npmjs.org, and pypi.org via browser CORS."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "patchpulse_triage",
+    "front_man": "patchpulse_coordinator",
+    "available": false,
+    "reason": "This is a static browser-native Open Agentic Website; all grounded actions execute directly in the visitor's browser."
+  },
+  "theme": {
+    "primary": "#10b981",
+    "accent": "#06b6d4",
+    "surface": "#0b1120"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "patchpulse_triage",
+        "front_man": "patchpulse_coordinator",
+        "aliases": [
+          "patchpulse_triage",
+          "patchpulse_coordinator"
+        ],
+        "url": "patchpulse_triage"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_workspace_state",
+      "query_osv_vulnerabilities",
+      "inspect_package_registry",
+      "save_remediation_draft",
+      "export_remediation_report"
+    ],
+    "effects": {
+      "read": [
+        "get_workspace_state",
+        "query_osv_vulnerabilities",
+        "inspect_package_registry"
+      ],
+      "write": [
+        "save_remediation_draft"
+      ],
+      "irreversible": [
+        "export_remediation_report"
+      ]
+    }
+  }
+}
