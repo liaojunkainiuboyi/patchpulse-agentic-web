@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="PatchPulse — Browser-native Open Agentic Web vulnerability and dependency triage network powered by live OSV.dev, npm, and PyPI lookups.">
+    <meta name="description" content="PatchPulse — Browser-native Open Agentic Web vulnerability and dependency triage console powered by live OSV.dev, npm, and PyPI lookups.">
     <title>PatchPulse · Open Agentic Vulnerability &amp; Dependency Triage</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
     <link rel="agent-manifest" href="./agent-manifest.json">
@@ -12,117 +12,136 @@
   </head>
   <body>
     <header class="topbar">
-      <div class="brand-group">
-        <img src="./favicon.svg" alt="PatchPulse shield" class="brand-logo" width="32" height="32">
-        <div>
-          <div class="brand-title">PatchPulse <span class="spec-chip">OAW MVP 0.3</span></div>
-          <div class="brand-sub">Open Agentic Vulnerability &amp; Dependency Triage Network</div>
-        </div>
+      <div class="topbar-left">
+        <a href="./" class="brand-lockup" aria-label="PatchPulse Home">
+          <svg class="brand-mark" width="20" height="20" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="3" fill="#111827"/>
+            <path d="M16 5.5L25 9v6.8c0 5.6-3.7 9.9-9 11.7-5.3-1.8-9-6.1-9-11.7V9l9-3.5z" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linejoin="miter"/>
+            <path d="M9.5 16.5h3.5l1.8-4 2.4 7.5 1.8-3.5h3.5" fill="none" stroke="#EF4444" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
+          </svg>
+          <span class="brand-name">PatchPulse</span>
+        </a>
+
+        <span class="topbar-divider" aria-hidden="true">/</span>
+
+        <nav class="topbar-nav" aria-label="Primary">
+          <a href="#triage-workspace" class="nav-link is-active" data-nav="workbench">Advisory Triage</a>
+          <a href="#topology-panel" class="nav-link" data-nav="topology">Agent Topology</a>
+          <button type="button" id="open-inspector-btn" class="nav-link nav-link-btn" data-nav="inspector">Spec &amp; Manifest</button>
+          <a href="./agent-manifest.json" target="_blank" rel="noopener" class="nav-link">manifest.json</a>
+        </nav>
       </div>
 
-      <div class="topbar-actions">
-        <span id="mode-badge" class="mode-badge mode-demo" title="Runs live OSV.dev &amp; registry triage with zero key, or full LLM orchestration with BYOK">Zero-Key Live OSV Mode</span>
-        <span class="sly-badge" title="Private repo metadata stays in browser-local sly_data (deny-by-default)">sly_data: Sealed Local</span>
-        <button type="button" id="open-inspector-btn" class="btn btn-outline btn-sm">Manifest &amp; Spec Inspector</button>
+      <div class="topbar-status" aria-label="Protocol and runtime status">
+        <span class="status-mono">OAW 0.3</span>
+        <span class="status-sep" aria-hidden="true">/</span>
+        <span id="mode-badge" class="status-mono status-mode-demo" title="Runs live OSV.dev &amp; registry triage with zero key, or full LLM orchestration with BYOK">zero-key live osv</span>
+        <span class="status-sep" aria-hidden="true">/</span>
+        <span class="status-mono" title="Private repo metadata stays in browser-local sly_data (deny-by-default)">sly_data: sealed local</span>
+        <span class="status-sep" aria-hidden="true">/</span>
+        <span id="runtime-status" class="status-mono status-runtime-idle">booting...</span>
       </div>
     </header>
 
     <section class="byok-strip" aria-label="Pluggable LLM Inference (BYOK)">
-      <div class="byok-label">
-        <strong>Pluggable Inference (BYOK)</strong>
-        <span id="byok-status" class="byok-hint">Optional — leave blank for Zero-Key Live OSV.dev Mode, or enter any provider key.</span>
-      </div>
-      <form id="byok-form" class="byok-controls" autocomplete="off">
-        <label class="sr-only" for="byok-provider">Provider</label>
-        <select id="byok-provider" aria-label="LLM Provider">
-          <option value="otari">Mozilla Otari</option>
-          <option value="otari_eu">Mozilla Otari (EU)</option>
-          <option value="openai">OpenAI</option>
-          <option value="openrouter">OpenRouter</option>
-          <option value="gemini">Google Gemini</option>
-          <option value="anthropic">Anthropic</option>
-          <option value="huggingface">Hugging Face</option>
-          <option value="groq">Groq</option>
-          <option value="custom">Custom OpenAI-Compatible</option>
-        </select>
-
-        <label class="sr-only" for="byok-model">Model</label>
-        <input id="byok-model" type="text" value="alibaba/qwen3.8-flash" placeholder="Model ID" aria-label="Model ID" class="byok-model-input">
-
-        <label class="sr-only" for="byok-key">API Key</label>
-        <input id="byok-key" type="password" data-agent-check="key" placeholder="Enter API key (Otari, OpenAI, Gemini, OpenRouter...)" aria-label="API Key" class="byok-key-input">
-
-        <button type="submit" id="byok-save" data-agent-check="key-save" class="btn btn-primary btn-sm">Save Key</button>
-        <button type="button" id="byok-clear" class="btn btn-ghost btn-sm">Forget Key</button>
-      </form>
-      <details class="byok-advanced">
-        <summary>Router endpoint</summary>
-        <div class="byok-advanced-row">
-          <label for="byok-base-url">Base URL:</label>
-          <input id="byok-base-url" type="url" value="https://api.otari.ai/api/v1" placeholder="https://api.otari.ai/api/v1">
-          <span class="byok-security-note">Key stays in your browser's localStorage and is sent only to the selected router header.</span>
+      <div class="byok-row">
+        <div class="byok-heading">
+          <span class="section-kicker">BYOK INFERENCE</span>
+          <span id="byok-status" class="byok-hint">Optional — blank runs Zero-Key Live OSV.dev Mode</span>
         </div>
-      </details>
+
+        <form id="byok-form" class="byok-controls" autocomplete="off">
+          <label class="sr-only" for="byok-provider">Provider</label>
+          <select id="byok-provider" aria-label="LLM Provider">
+            <option value="otari">Mozilla Otari</option>
+            <option value="otari_eu">Mozilla Otari (EU)</option>
+            <option value="openai">OpenAI</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="anthropic">Anthropic</option>
+            <option value="huggingface">Hugging Face</option>
+            <option value="groq">Groq</option>
+            <option value="custom">Custom OpenAI-Compatible</option>
+          </select>
+
+          <label class="sr-only" for="byok-model">Model</label>
+          <input id="byok-model" type="text" value="alibaba/qwen3.8-flash" placeholder="Model ID" aria-label="Model ID" class="byok-model-input">
+
+          <label class="sr-only" for="byok-key">API Key</label>
+          <input id="byok-key" type="password" data-agent-check="key" placeholder="Enter API key (Otari, OpenAI, Gemini, OpenRouter...)" aria-label="API Key" class="byok-key-input">
+
+          <button type="submit" id="byok-save" data-agent-check="key-save" class="btn btn-primary btn-sm">Save Key</button>
+          <button type="button" id="byok-clear" class="btn btn-ghost btn-sm">Forget Key</button>
+        </form>
+
+        <details class="byok-advanced">
+          <summary>Router URL</summary>
+          <div class="byok-advanced-row">
+            <label for="byok-base-url">Base URL</label>
+            <input id="byok-base-url" type="url" value="https://api.otari.ai/api/v1" placeholder="https://api.otari.ai/api/v1">
+            <span class="byok-security-note">Stored exclusively in browser localStorage and sent only to the selected router header.</span>
+          </div>
+        </details>
+      </div>
     </section>
 
-    <main class="dashboard">
-      <!-- LEFT COLUMN: Agent Network Topology + Package/Manifest Input & Findings -->
-      <div class="col-left">
-        <section class="card" aria-labelledby="topo-heading">
-          <div class="card-header">
-            <div>
-              <h2 id="topo-heading">Agent Network Topology</h2>
-              <p class="card-sub">4 collaborating Neuro SAN agents · <code>patchpulse_triage.network.json</code></p>
+    <main id="triage-workspace" class="workbench">
+      <!-- LEFT PANE: CVE Triage Queue, Blast-Radius Metrics, Intake & Agent Topology -->
+      <div class="pane pane-left">
+        <section class="panel panel-intake" aria-labelledby="intake-heading">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <h1 id="intake-heading">Dependency Advisory Queue</h1>
+              <p class="panel-sub">Live OSV.dev &amp; registry triage · <code>package.json</code>, <code>package-lock.json</code>, <code>Pipfile.lock</code>, <code>poetry.lock</code>, <code>requirements.txt</code>, <code>Cargo.toml</code></p>
             </div>
-            <span id="runtime-status" class="pill pill-idle">Booting…</span>
-          </div>
-          <div class="topo-wrap">
-            <svg id="topology-svg" viewBox="0 0 480 226" role="img" aria-label="PatchPulse 4-agent network topology"></svg>
-          </div>
-          <div id="topology-detail" class="topo-detail"></div>
-        </section>
-
-        <section class="card" aria-labelledby="intake-heading">
-          <div class="card-header">
-            <div>
-              <h2 id="intake-heading">Dependency Intake &amp; Vulnerable Presets</h2>
-              <p class="card-sub">Click a preset or paste <code>package.json</code>, <code>package-lock.json</code>, <code>Pipfile.lock</code>, <code>poetry.lock</code>, <code>requirements.txt</code>, <code>Cargo.toml</code>, or <code>pkg@version</code></p>
-            </div>
-            <div class="btn-row">
-              <button type="button" id="load-sample-pkg-btn" class="btn btn-ghost btn-xs">Sample package.json</button>
-              <button type="button" id="load-sample-req-btn" class="btn btn-ghost btn-xs">Sample requirements.txt</button>
-            </div>
-          </div>
-
-          <div id="preset-chips" class="preset-grid" aria-label="Vulnerability presets"></div>
-
-          <div class="intake-editor">
-            <textarea id="manifest-textarea" rows="4" spellcheck="false" aria-label="Dependency manifest input"
-              placeholder='Paste package.json, package-lock.json (v2/v3 transitive deps, top 25), Pipfile.lock, poetry.lock, requirements.txt, Cargo.toml, go.mod, or lines like:&#10;lodash@4.17.20&#10;axios@0.21.1&#10;PyPI:django@3.2.0'></textarea>
-            <div class="intake-bar">
-              <div class="intake-left">
-                <label for="default-ecosystem" class="muted-label">Default ecosystem:</label>
-                <select id="default-ecosystem">
-                  <option value="npm">npm</option>
-                  <option value="PyPI">PyPI</option>
-                  <option value="crates.io">crates.io</option>
-                  <option value="Go">Go</option>
-                </select>
-                <button type="button" id="parse-manifest-btn" class="btn btn-outline btn-sm">Load into Workspace</button>
-              </div>
-              <button type="button" id="run-triage-btn" class="btn btn-primary btn-sm">Run Live Triage</button>
+            <div class="btn-row btn-row-nowrap">
+              <button type="button" id="load-sample-pkg-btn" class="btn btn-outline btn-xs">Sample package.json</button>
+              <button type="button" id="load-sample-req-btn" class="btn btn-outline btn-xs">Sample requirements.txt</button>
             </div>
           </div>
 
           <div class="workspace-summary" id="workspace-summary"></div>
           <div class="blast-meter-card" id="blast-radius-meter" role="region" aria-label="Live Severity Distribution and Blast-Radius Meter"></div>
+
+          <div class="intake-block">
+            <div class="intake-subhead">
+              <span class="section-kicker">VULNERABLE PRESETS</span>
+              <div id="preset-chips" class="preset-grid" aria-label="Vulnerability presets"></div>
+            </div>
+
+            <div class="intake-editor">
+              <textarea id="manifest-textarea" rows="2" spellcheck="false" aria-label="Dependency manifest input"
+                placeholder='Paste package.json, package-lock.json (v2/v3, top 25), Pipfile.lock, poetry.lock, requirements.txt, Cargo.toml, go.mod, or pkg@version lines...'></textarea>
+              <div class="intake-bar">
+                <div class="intake-left">
+                  <label for="default-ecosystem" class="muted-label">Ecosystem</label>
+                  <select id="default-ecosystem">
+                    <option value="npm">npm</option>
+                    <option value="PyPI">PyPI</option>
+                    <option value="crates.io">crates.io</option>
+                    <option value="Go">Go</option>
+                  </select>
+                  <button type="button" id="parse-manifest-btn" class="btn btn-outline btn-sm">Load into Workspace</button>
+                </div>
+                <button type="button" id="run-triage-btn" class="btn btn-primary btn-sm">
+                  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 1.8L10.2 6 2.5 10.2V1.8z" fill="currentColor"/></svg>
+                  <span>Run Live Triage</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="table-section-head">
+            <span class="section-kicker">LOADED DEPENDENCIES &amp; ADVISORY FINDINGS</span>
+            <span class="table-source-note">Sources: api.osv.dev · registry.npmjs.org · pypi.org</span>
+          </div>
           <div class="table-scroll">
             <table class="pkg-table" aria-label="Workspace dependencies and CVE findings">
               <thead>
                 <tr>
                   <th>Package</th>
                   <th>Eco</th>
-                  <th>CVEs</th>
+                  <th class="col-num">CVEs</th>
                   <th>Severity</th>
                   <th>Safe Target</th>
                   <th>Risk / License</th>
@@ -132,15 +151,29 @@
             </table>
           </div>
         </section>
+
+        <section id="topology-panel" class="panel panel-topology" aria-labelledby="topo-heading">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <h2 id="topo-heading">Neuro SAN Multi-Agent Topology</h2>
+              <p class="panel-sub">4 collaborating agents · <code>patchpulse_triage.network.json</code> · click any node to inspect tools &amp; <code>sly_data</code> boundary</p>
+            </div>
+            <span class="topo-spec-note">deny-by-default context</span>
+          </div>
+          <div class="topo-wrap">
+            <svg id="topology-svg" viewBox="0 0 920 132" role="img" aria-label="PatchPulse 4-agent network topology"></svg>
+          </div>
+          <div id="topology-detail" class="topo-detail"></div>
+        </section>
       </div>
 
-      <!-- RIGHT COLUMN: Multi-Agent Chat + Live Tool-Call Trace & Remediation Report -->
-      <div class="col-right">
-        <section class="card chat-card" aria-labelledby="chat-heading">
-          <div class="card-header">
-            <div>
-              <h2 id="chat-heading">Multi-Agent Security Triage Chat</h2>
-              <p class="card-sub">Orchestrates <code>patchpulse_coordinator</code> and its 3 grounded specialists in-browser</p>
+      <!-- RIGHT PANE: Multi-Agent Security Triage Chat + Live Tool-Call Trace & Remediation Report -->
+      <div class="pane pane-right">
+        <section class="panel panel-chat" aria-labelledby="chat-heading">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <h2 id="chat-heading">Multi-Agent Security Triage</h2>
+              <p class="panel-sub">Orchestrates <code>patchpulse_coordinator</code> and 3 grounded specialists directly in-browser</p>
             </div>
             <button type="button" id="new-chat-btn" class="btn btn-ghost btn-xs">Reset Chat</button>
           </div>
@@ -162,7 +195,7 @@
           </form>
         </section>
 
-        <section class="card telemetry-card" aria-label="Execution Trace and Remediation Report">
+        <section class="panel panel-telemetry" aria-label="Execution Trace and Remediation Report">
           <div class="tabs-header">
             <div class="tab-buttons" role="tablist">
               <button type="button" role="tab" aria-selected="true" class="tab-btn is-active" data-tab="trace">
@@ -177,7 +210,7 @@
 
           <div id="tab-trace" class="tab-panel is-active" role="tabpanel">
             <div id="trace-list" class="trace-list">
-              <div class="empty-state">Run a triage query or click a preset to watch live multi-agent delegations and OSV.dev / registry tool calls here.</div>
+              <div class="empty-state">Run a triage query or select a preset to observe live multi-agent delegations and OSV.dev / registry tool calls.</div>
             </div>
           </div>
 
@@ -203,15 +236,15 @@
 
     <footer class="site-footer">
       <div>
-        <strong>PatchPulse</strong> · Open Agentic Web Challenge (MVP Profile 0.3) · 100% Static Browser-Native Multi-Agent Network
+        <strong>PatchPulse</strong> · Open Agentic Web Challenge (MVP Profile 0.3) · Static Browser-Native Multi-Agent Console
       </div>
       <div class="footer-links">
         <a href="./agent-manifest.json" target="_blank" rel="noopener">agent-manifest.json</a>
-        <span>·</span>
+        <span aria-hidden="true">/</span>
         <a href="./patchpulse_triage.network.json" target="_blank" rel="noopener">patchpulse_triage.network.json</a>
-        <span>·</span>
+        <span aria-hidden="true">/</span>
         <a href="./links.json" target="_blank" rel="noopener">links.json</a>
-        <span>·</span>
+        <span aria-hidden="true">/</span>
         <a href="./.well-known/nsdeploy.json" target="_blank" rel="noopener">.well-known/nsdeploy.json</a>
       </div>
     </footer>
@@ -219,15 +252,21 @@
     <!-- User-Owned Confirmation Dialog for Irreversible Actions (§3.1, §5) -->
     <dialog id="confirm-dialog" class="modal-dialog" aria-labelledby="confirm-title">
       <div class="modal-head">
-        <span class="pill pill-warn">IRREVERSIBLE ACTION · CONFIRMATION REQUIRED</span>
+        <div class="modal-kicker-row">
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 1.5L14.8 13.5H1.2L8 1.5z" fill="none" stroke="#B91C1C" stroke-width="1.5" stroke-linejoin="miter"/>
+            <path d="M8 6v3.5M8 11.4v.8" stroke="#B91C1C" stroke-width="1.5" stroke-linecap="square"/>
+          </svg>
+          <span class="pill pill-warn">IRREVERSIBLE ACTION · CONFIRMATION REQUIRED</span>
+        </div>
         <h3 id="confirm-title">Export &amp; seal remediation report?</h3>
       </div>
       <p id="confirm-sentence" class="modal-desc">
         The agent wants to execute an irreversible action. Review the exact destination and arguments below before approving.
       </p>
       <div class="confirm-grid">
-        <div><strong>Action:</strong> <code id="confirm-action-name"></code></div>
-        <div><strong>Destination:</strong> <span id="confirm-destination"></span></div>
+        <div><span class="confirm-field-label">Action</span> <code id="confirm-action-name"></code></div>
+        <div><span class="confirm-field-label">Destination</span> <span id="confirm-destination"></span></div>
       </div>
       <div class="confirm-args-box">
         <div class="confirm-args-label">Exact Arguments</div>
@@ -244,9 +283,9 @@
       <div class="drawer-head">
         <div>
           <h3 id="inspector-title">Open Agentic Web Spec &amp; Manifest Inspector</h3>
-          <p class="card-sub">Live public artifacts served by this origin · MVP Profile 0.3</p>
+          <p class="panel-sub">Live public artifacts served by this origin · MVP Profile 0.3</p>
         </div>
-        <button type="button" id="close-inspector-btn" class="btn btn-ghost btn-sm" aria-label="Close inspector">Close</button>
+        <button type="button" id="close-inspector-btn" class="btn btn-outline btn-sm" aria-label="Close inspector">Close</button>
       </div>
       <div class="inspector-tabs" role="tablist">
         <button type="button" class="tab-btn is-active" data-insp="manifest">agent-manifest.json</button>

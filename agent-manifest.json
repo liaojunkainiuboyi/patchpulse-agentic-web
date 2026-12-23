@@ -42,9 +42,9 @@
     "reason": "This is a static browser-native Open Agentic Website; all grounded actions execute directly in the visitor's browser."
   },
   "theme": {
-    "primary": "#10b981",
-    "accent": "#06b6d4",
-    "surface": "#0b1120"
+    "primary": "#111827",
+    "accent": "#1D4ED8",
+    "surface": "#FFFFFF"
   },
   "linking": {
     "protocol": "nsdeploy-link/v1",

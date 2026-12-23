@@ -1,4 +1,5 @@
-// Interactive SVG Agent Network Topology Visualizer for PatchPulse's 4-agent Neuro SAN graph.
+// Interactive Architectural SVG Topology Visualizer for PatchPulse's 4-agent Neuro SAN graph.
+// 1:1 optical-scale orthogonal elbow connectors, zero blur/glow filters, zero text clipping, max 2px corner radius.
 
 const AGENT_META = {
   patchpulse_coordinator: {
@@ -7,8 +8,10 @@ const AGENT_META = {
     badge: "FRONT MAN",
     tools: ["website_get_workspace_state", "osv_cve_inspector", "upgrade_path_planner", "remediation_brief_writer"],
     sly: "Allows only workspace_id & ecosystem_hint downstream (deny-by-default)",
-    x: 240,
-    y: 44
+    x: 460,
+    y: 26,
+    w: 310,
+    h: 44
   },
   osv_cve_inspector: {
     label: "osv_cve_inspector",
@@ -16,8 +19,10 @@ const AGENT_META = {
     badge: "LIVE OSV.DEV",
     tools: ["website_query_osv_vulnerabilities"],
     sly: "Receives no private repo secrets; returns triage_digest upstream",
-    x: 80,
-    y: 158
+    x: 150,
+    y: 104,
+    w: 284,
+    h: 46
   },
   upgrade_path_planner: {
     label: "upgrade_path_planner",
@@ -25,8 +30,10 @@ const AGENT_META = {
     badge: "NPM / PYPI",
     tools: ["website_inspect_package_registry"],
     sly: "Evaluates semver risk & SPDX licenses; no private keys exposed",
-    x: 240,
-    y: 178
+    x: 460,
+    y: 104,
+    w: 284,
+    h: 46
   },
   remediation_brief_writer: {
     label: "remediation_brief_writer",
@@ -34,8 +41,10 @@ const AGENT_META = {
     badge: "CONFIRM GATE",
     tools: ["website_save_remediation_draft", "website_export_remediation_report"],
     sly: "Irreversible export gated by user-owned confirmation dialog",
-    x: 400,
-    y: 158
+    x: 770,
+    y: 104,
+    w: 284,
+    h: 46
   }
 };
 
@@ -58,13 +67,21 @@ export class TopologyView {
 
   render() {
     if (!this.svg) return;
+    const busY = 64;
+
     const edgeMarkup = EDGES.map((e) => {
       const a = AGENT_META[e.from];
       const b = AGENT_META[e.to];
+      const startY = a.y + a.h / 2;
+      const endY = b.y - b.h / 2;
       const isHot = this.activeEdge === e.id;
+      const d =
+        a.x === b.x
+          ? `M ${a.x} ${startY} L ${b.x} ${endY}`
+          : `M ${a.x} ${startY} L ${a.x} ${busY} L ${b.x} ${busY} L ${b.x} ${endY}`;
       return `
         <g class="topo-edge ${isHot ? "is-active" : ""}" data-edge="${e.id}">
-          <line x1="${a.x}" y1="${a.y + 24}" x2="${b.x}" y2="${b.y - 24}" />
+          <path d="${d}" />
         </g>
       `;
     }).join("");
@@ -72,33 +89,21 @@ export class TopologyView {
     const nodeMarkup = Object.entries(AGENT_META).map(([id, m]) => {
       const isActive = this.activeAgent === id;
       const isSelected = this.selectedAgent === id;
-      const w = id === "patchpulse_coordinator" ? 194 : 144;
-      const h = 50;
-      const rx = m.x - w / 2;
-      const ry = m.y - h / 2;
+      const rx = m.x - m.w / 2;
+      const ry = m.y - m.h / 2;
       return `
         <g class="topo-node ${isActive ? "is-active" : ""} ${isSelected ? "is-selected" : ""}"
            data-agent="${id}" role="button" tabindex="0" aria-label="${m.label} (${m.role})">
-          <rect x="${rx}" y="${ry}" width="${w}" height="${h}" rx="10" />
-          <text x="${m.x}" y="${m.y - 4}" class="topo-title" text-anchor="middle">${m.label}</text>
-          <text x="${m.x}" y="${m.y + 13}" class="topo-sub" text-anchor="middle">${m.role} · ${m.badge}</text>
+          <rect class="topo-box" x="${rx}" y="${ry}" width="${m.w}" height="${m.h}" rx="2" />
+          <rect class="topo-rail" x="${rx}" y="${ry}" width="3" height="${m.h}" rx="1" />
+          <text x="${rx + 12}" y="${ry + 18}" class="topo-title" text-anchor="start">${m.label}</text>
+          <text x="${rx + 12}" y="${ry + 35}" class="topo-sub" text-anchor="start">${m.role}</text>
+          <text x="${rx + m.w - 10}" y="${ry + 35}" class="topo-badge-text" text-anchor="end">${m.badge}</text>
         </g>
       `;
     }).join("");
 
-    this.svg.innerHTML = `
-      <defs>
-        <filter id="glow-emerald" x="-30%" y="-30%" width="160%" height="160%">
-          <feGaussianBlur stdDeviation="4" result="blur" />
-          <feMerge>
-            <feMergeNode in="blur" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-      ${edgeMarkup}
-      ${nodeMarkup}
-    `;
+    this.svg.innerHTML = `${edgeMarkup}${nodeMarkup}`;
 
     this.svg.querySelectorAll(".topo-node").forEach((node) => {
       const select = () => {
@@ -134,7 +139,7 @@ export class TopologyView {
     const meta = AGENT_META[this.selectedAgent];
     if (!meta) return;
     const statusText = this.activeAgent === this.selectedAgent ? "EXECUTING" : "READY";
-    const statusClass = this.activeAgent === this.selectedAgent ? "pill-live" : "pill-idle";
+    const statusClass = this.activeAgent === this.selectedAgent ? "pill-low" : "pill-idle";
     this.detailEl.innerHTML = `
       <div class="topo-detail-head">
         <strong>${meta.label}</strong>

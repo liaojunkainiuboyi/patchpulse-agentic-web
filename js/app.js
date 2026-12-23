@@ -38,7 +38,7 @@ function triggerBrowserDownload(filename, content, mimeType) {
 
 /**
  * Minimal, XSS-safe Markdown renderer supporting headings, tables, fenced code blocks,
- * bullet lists, inline code, and bold/italic spans.
+ * bullet lists, inline code, and bold/italic spans (without italicizing underscores inside code).
  */
 function renderSafeMarkdown(md) {
   const lines = String(md || "").replace(/\r\n/g, "\n").split("\n");
@@ -48,11 +48,18 @@ function renderSafeMarkdown(md) {
   let inList = false;
   let tableRows = [];
 
-  const formatInline = (str) =>
-    escapeHtml(str)
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
+  const formatInline = (str) => {
+    const codeTokens = [];
+    const escaped = escapeHtml(str).replace(/`([^`]+)`/g, (_m, code) => {
+      const idx = codeTokens.length;
+      codeTokens.push(`<code>${code}</code>`);
+      return `\u0000CODE${idx}\u0000`;
+    });
+    const formatted = escaped
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/_([^_]+)_/g, "<em>$1</em>");
+      .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>");
+    return formatted.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx) => codeTokens[Number(idx)] || "");
+  };
 
   const flushList = () => {
     if (inList) {
@@ -128,7 +135,12 @@ function renderSafeMarkdown(md) {
         out.push("<ul>");
         inList = true;
       }
-      out.push(`<li>${formatInline(trimmed.slice(2))}</li>`);
+      const itemBody = trimmed.slice(2);
+      if (itemBody.startsWith("[ ] ")) {
+        out.push(`<li style="list-style:none;margin-left:-16px;"><span class="md-check" aria-hidden="true"></span>${formatInline(itemBody.slice(4))}</li>`);
+      } else {
+        out.push(`<li>${formatInline(itemBody)}</li>`);
+      }
       continue;
     }
     if (trimmed.startsWith("> ")) {
@@ -175,19 +187,27 @@ class PatchPulseApp {
       "patchpulse_coordinator"
     );
 
-    const statusPill = document.getElementById("runtime-status");
+    const statusEl = document.getElementById("runtime-status");
     try {
       await this.runtime.init();
-      statusPill.textContent = "4 Agents Ready";
-      statusPill.className = "pill pill-live";
+      statusEl.textContent = "4 agents ready";
+      statusEl.className = "status-mono status-runtime-ready";
     } catch (err) {
-      statusPill.textContent = "Boot Error";
-      statusPill.className = "pill pill-critical";
+      statusEl.textContent = "boot error";
+      statusEl.className = "status-mono status-runtime-error";
       this.appendMessage("assistant", `Runtime failed to load manifest/network: ${err.message}`, "system");
     }
   }
 
   bindControls() {
+    // Topbar active navigation indicator
+    document.querySelectorAll(".topbar-nav a[data-nav]").forEach((link) => {
+      link.addEventListener("click", () => {
+        document.querySelectorAll(".topbar-nav .nav-link").forEach((el) => el.classList.remove("is-active"));
+        link.classList.add("is-active");
+      });
+    });
+
     // BYOK Form
     const providerSel = document.getElementById("byok-provider");
     const modelInput = document.getElementById("byok-model");
@@ -364,7 +384,7 @@ class PatchPulseApp {
     );
     if (btn) {
       const originalText = "Download CycloneDX 1.5 SBOM (.json)";
-      btn.textContent = "Downloaded CycloneDX 1.5 ✓";
+      btn.textContent = "Saved CycloneDX 1.5 JSON";
       setTimeout(() => {
         btn.textContent = originalText;
       }, 2200);
@@ -400,7 +420,7 @@ class PatchPulseApp {
       (p) => `
         <button type="button" class="preset-btn" data-preset="${p.id}" title="${escapeHtml(p.description)}">
           <span>${escapeHtml(p.label)}</span>
-          <span class="pill ${p.badge === "CRITICAL" ? "pill-critical" : p.badge === "HIGH" ? "pill-high" : "pill-live"}">${p.badge}</span>
+          <span class="pill ${p.badge === "CRITICAL" ? "pill-critical" : p.badge === "HIGH" ? "pill-high" : "pill-low"}">${p.badge}</span>
         </button>
       `
     ).join("");
@@ -434,13 +454,13 @@ class PatchPulseApp {
 
     if (this.runtime.hasByokKey()) {
       const preset = PROVIDER_PRESETS[this.runtime.byok.provider];
-      modeBadge.textContent = `BYOK Live LLM (${preset ? preset.name : this.runtime.byok.provider})`;
-      modeBadge.className = "mode-badge mode-byok";
+      modeBadge.textContent = `byok: ${preset ? preset.name.toLowerCase() : this.runtime.byok.provider}`;
+      modeBadge.className = "status-mono status-mode-byok";
       byokStatus.textContent = `Active router: ${this.runtime.byok.baseUrl} · model: ${this.runtime.byok.model}`;
     } else {
-      modeBadge.textContent = "Zero-Key Live OSV Mode";
-      modeBadge.className = "mode-badge mode-demo";
-      byokStatus.textContent = "Optional — leave blank for Zero-Key Live OSV.dev Mode, or enter any provider key.";
+      modeBadge.textContent = "zero-key live osv";
+      modeBadge.className = "status-mono status-mode-demo";
+      byokStatus.textContent = "Optional — blank runs Zero-Key Live OSV.dev Mode";
     }
   }
 
@@ -448,11 +468,34 @@ class PatchPulseApp {
     const state = workspace.readPublicState();
     const metrics = workspace.computeBlastRadiusMetrics();
     const summaryEl = document.getElementById("workspace-summary");
+    const critHighCount = metrics.severityCounts.CRITICAL + metrics.severityCounts.HIGH;
+    const riskDisplay = metrics.auditedPackages > 0 ? `${metrics.riskScore}/100` : "--";
+    const radiusSub =
+      metrics.auditedPackages > 0
+        ? `${metrics.blastRadiusPct}% impacted (${metrics.impactedPackages}/${metrics.totalPackages})`
+        : "awaiting scan";
+
     summaryEl.innerHTML = `
-      <span class="stat-chip"><strong>${metrics.totalPackages}</strong> Packages</span>
-      <span class="stat-chip"><strong>${metrics.auditedPackages}</strong> Audited</span>
-      <span class="stat-chip"><strong>${metrics.totalAdvisories}</strong> Advisories</span>
-      <span class="stat-chip">Critical: <strong>${metrics.severityCounts.CRITICAL}</strong> · High: <strong>${metrics.severityCounts.HIGH}</strong></span>
+      <div class="kpi-cell">
+        <span class="kpi-label">Packages</span>
+        <span class="kpi-value">${metrics.totalPackages}</span>
+        <span class="kpi-sub">${metrics.auditedPackages} audited</span>
+      </div>
+      <div class="kpi-cell">
+        <span class="kpi-label">Advisories</span>
+        <span class="kpi-value">${metrics.totalAdvisories}</span>
+        <span class="kpi-sub">${metrics.sbomAdvisoryCount} unique IDs</span>
+      </div>
+      <div class="kpi-cell">
+        <span class="kpi-label">Critical / High</span>
+        <span class="kpi-value ${metrics.severityCounts.CRITICAL > 0 ? "kpi-value-critical" : ""}">${metrics.severityCounts.CRITICAL} / ${metrics.severityCounts.HIGH}</span>
+        <span class="kpi-sub">${critHighCount} urgent findings</span>
+      </div>
+      <div class="kpi-cell">
+        <span class="kpi-label">Risk Index</span>
+        <span class="kpi-value">${riskDisplay}</span>
+        <span class="kpi-sub">${radiusSub}</span>
+      </div>
     `;
 
     const meterEl = document.getElementById("blast-radius-meter");
@@ -472,7 +515,7 @@ class PatchPulseApp {
       const metricsRight =
         metrics.auditedPackages > 0
           ? `Blast Radius: <strong>${metrics.blastRadiusPct}%</strong> (${metrics.impactedPackages}/${metrics.totalPackages} pkgs) · Risk Index: <strong>${metrics.riskScore}/100</strong>`
-          : `Blast Radius: <strong>—</strong> (0/${metrics.totalPackages} scanned) · Risk Index: <strong>—</strong>`;
+          : `Blast Radius: <strong>--</strong> (0/${metrics.totalPackages} scanned) · Risk Index: <strong>--</strong>`;
 
       const footprintText =
         metrics.auditedPackages === 0
@@ -526,14 +569,14 @@ class PatchPulseApp {
                   : sev === "NONE"
                     ? "pill-clean"
                     : "pill-idle";
-          const cveText = osv ? String(osv.vulnerabilityCount) : "—";
-          const target = reg?.recommendedVersion || osv?.minFixedVersion || "—";
-          const riskLic = reg ? `${reg.breakingRisk} · ${reg.license}` : "—";
+          const cveText = osv ? String(osv.vulnerabilityCount) : "--";
+          const target = reg?.recommendedVersion || osv?.minFixedVersion || "--";
+          const riskLic = reg ? `${reg.breakingRisk} · ${reg.license}` : "--";
           return `
             <tr>
               <td><code>${escapeHtml(pkg.name)}@${escapeHtml(pkg.version)}</code></td>
               <td>${escapeHtml(pkg.ecosystem)}</td>
-              <td>${escapeHtml(cveText)}</td>
+              <td class="col-num">${escapeHtml(cveText)}</td>
               <td><span class="pill ${sevClass}">${escapeHtml(sev)}</span></td>
               <td><code>${escapeHtml(target)}</code></td>
               <td>${escapeHtml(riskLic)}</td>
@@ -565,7 +608,7 @@ class PatchPulseApp {
         (r) => `
         <div class="receipt-item">
           <span><strong>${escapeHtml(r.kind || "Sealed Receipt")}:</strong> <code>${escapeHtml(r.filename)}</code> (${r.bytes} bytes)</span>
-          <span>SHA-256: <code>${escapeHtml(r.sha256.slice(0, 20))}…</code></span>
+          <span>SHA-256: <code>${escapeHtml(r.sha256.slice(0, 20))}...</code></span>
         </div>
       `
       )
@@ -576,7 +619,7 @@ class PatchPulseApp {
     const sendBtn = document.getElementById("chat-send");
     this.appendMessage("user", text, "visitor");
     sendBtn.disabled = true;
-    sendBtn.textContent = "Running…";
+    sendBtn.textContent = "Running...";
 
     try {
       const result = await this.runtime.runTurn(text);
@@ -615,12 +658,12 @@ class PatchPulseApp {
         this.topology.setActive(ev.to, ev.to);
         this.addTrace(
           "t-delegate",
-          `Delegate: ${ev.from} → ${ev.to}`,
+          `Delegate: ${ev.from} -> ${ev.to}`,
           `Request: ${ev.request}\nsly_data forwarded: [${(ev.passedSlyKeys || []).join(", ") || "none"}] (deny-by-default)`
         );
         break;
       case "agent-return":
-        this.addTrace("t-delegate", `Return: ${ev.from} → ${ev.to}`, ev.preview || "Completed");
+        this.addTrace("t-delegate", `Return: ${ev.from} -> ${ev.to}`, ev.preview || "Completed");
         break;
       case "model-request":
         this.addTrace(
@@ -632,7 +675,7 @@ class PatchPulseApp {
       case "tool-call":
         this.addTrace(
           "t-tool",
-          `Tool Call · ${ev.agent} → ${ev.tool} [${ev.effect}]`,
+          `Tool Call · ${ev.agent} -> ${ev.tool} [${ev.effect}]`,
           JSON.stringify(ev.arguments || {})
         );
         break;
@@ -742,9 +785,9 @@ class PatchPulseApp {
       body.textContent = JSON.stringify(this.runtime.wellKnown || {}, null, 2);
     } else {
       const checks = [
-        ["S1 / M1–M3", "agent-manifest.json with patchpulse_triage & front_man patchpulse_coordinator", "PASS"],
+        ["S1 / M1-M3", "agent-manifest.json with patchpulse_triage & front_man patchpulse_coordinator", "PASS"],
         ["M4 / M5", "Pluggable BYOK llm_router (Otari/OpenAI/Gemini/OpenRouter/Anthropic) + closed peer_policy", "PASS"],
-        ["N1–N8", "Data-only Neuro SAN JSON graph with 4 reachable agents & 5 validated site actions", "PASS"],
+        ["N1-N8", "Data-only Neuro SAN JSON graph with 4 reachable agents & 5 validated site actions", "PASS"],
         ["N10 / P3", "Grounded capabilities: live api.osv.dev, registry.npmjs.org, pypi.org + workspace actions", "PASS"],
         ["N11", "Deny-by-default sly_data rules naming explicit fields only (no true or *)", "PASS"],
         ["P4", "User-owned <dialog> confirmation gate before irreversible website_export_remediation_report", "PASS"],
